@@ -42,3 +42,7 @@ Large blocklists can exceed this budget. Use compact normalized suffix structure
 On 2026-12-28, the x64 Release command-line process was measured in a 15-second idle probe on a GitHub-hosted Windows runner. The latest recorded run reported **3.86 MiB peak working set** and **0.75 MiB peak private bytes**; the executable file was **306,688 bytes**. The native self-test passed. The AppLocker helper's PowerShell parser check and non-mutating self-test also passed, but the AppLocker policy-writing path was not exercised on a real client machine.
 
 These are single-host idle observations, not laptop validation, active-session measurements, or a complete-product total. The PowerShell helper is a one-shot administrative tool, not resident; its transient memory has not been measured. Windows' Application Identity service is an OS component and is not counted as FocusGuard process memory. Keep the 15 MB product-wide target open until repeated idle/active laptop tests and full component accounting are complete.
+
+## Adult feed validation measurement
+
+The native `adult validate` command downloaded and streamed the 5.94 MB HaGeZi NSFW feed on a GitHub-hosted Windows x64 runner. Peak working set was **10.92 MiB** and peak private bytes were **2.14 MiB**. This includes WinHTTP and parsing, but not the final hosts-file write or the Windows DNS Client cache after installation. The executable file size for that build was 366,080 bytes. Repeat the measurements on physical laptops before treating the 15 MB target as a product guarantee.

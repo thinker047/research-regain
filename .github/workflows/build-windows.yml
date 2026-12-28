@@ -2,7 +2,7 @@ name: Build Windows MVP
 
 on:
   push:
-    branches: [research/05-roadmap-traceability, feature/applocker-app-control]
+    branches: [research/05-roadmap-traceability, feature/applocker-app-control, feature/adult-domain-blocklist]
     paths: ['src/**', 'scripts/**', 'docs/**', 'CMakeLists.txt', '.github/workflows/build-windows.yml', 'README.md']
   workflow_dispatch:
 
@@ -18,8 +18,15 @@ jobs:
         run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
       - name: Compile native executable
         run: cmake --build build --config Release --parallel
-      - name: Run self-test
-        run: .\\build\\Release\\FocusGuard.exe self-test
+      - name: Run native and adult-list parser self-tests
+        shell: pwsh
+        run: |
+          & .\\build\\Release\\FocusGuard.exe self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Native self-test failed.' }
+          & .\\build\\Release\\FocusGuard.exe adult self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Adult parser self-test failed.' }
+      - name: Validate live HaGeZi feed
+        run: .\\build\\Release\\FocusGuard.exe adult validate
       - name: Parse AppLocker helper and run self-test
         shell: pwsh
         run: |
@@ -59,6 +66,35 @@ jobs:
           if ($maxWorking -ge 15MB -or $maxPrivate -ge 15MB) {
             throw "Idle memory exceeded 15 MB target."
           }
+      - name: Measure adult-feed validation memory
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$pwd\\build\\Release\\FocusGuard.exe" -ArgumentList "adult validate" -PassThru -WindowStyle Hidden
+          $maxWorking = 0
+          $maxPrivate = 0
+          $elapsed = 0
+          try {
+            while ($elapsed -lt 120000) {
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              if ($p.WorkingSet64 -gt $maxWorking) { $maxWorking = $p.WorkingSet64 }
+              if ($p.PrivateMemorySize64 -gt $maxPrivate) { $maxPrivate = $p.PrivateMemorySize64 }
+              Start-Sleep -Milliseconds 200
+              $elapsed += 200
+            }
+            $p.Refresh()
+            if (-not $p.HasExited) { throw 'Adult feed validation timed out.' }
+            if ($p.ExitCode -ne 0) { throw "Adult feed validation failed with exit code $($p.ExitCode)." }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+          $workingMB = [math]::Round($maxWorking / 1MB, 2)
+          $privateMB = [math]::Round($maxPrivate / 1MB, 2)
+          Write-Host "Peak feed-validation working set: $workingMB MB"
+          Write-Host "Peak feed-validation private bytes: $privateMB MB"
+          if ($maxWorking -ge 15MB -or $maxPrivate -ge 15MB) {
+            throw 'Adult feed validation exceeded the 15 MB process-memory target.'
+          }
       - name: Report executable size
         shell: pwsh
         run: (Get-Item .\\build\\Release\\FocusGuard.exe).Length
@@ -68,9 +104,30 @@ jobs:
           New-Item -ItemType Directory -Force -Path build\\package | Out-Null
           Copy-Item build\\Release\\FocusGuard.exe build\\package\\FocusGuard.exe
           Copy-Item scripts\\FocusGuard-AppControl.ps1 build\\package\\FocusGuard-AppControl.ps1
-          Copy-Item docs\\WINDOWS-MVP.md build\\package\\README-Windows-MVP.md
-          Copy-Item docs\\APP-CONTROL-APPLOCKER.md build\\package\\README-AppControl.md
+          Copy-Item docs\\WINDOWS-MVP.md build\\package\\WINDOWS-MVP.md
+          Copy-Item docs\\APP-CONTROL-APPLOCKER.md build\\package\\APP-CONTROL-APPLOCKER.md
+          Copy-Item docs\\ADULT-BLOCKLIST.md build\\package\\ADULT-BLOCKLIST.md
+          Copy-Item docs\\SECURITY-POSTURE.md build\\package\\SECURITY-POSTURE.md
+          Copy-Item docs\\GETTING-STARTED.md build\\package\\GETTING-STARTED.md
+          Copy-Item docs\\RELEASE-CHECKLIST.md build\\package\\RELEASE-CHECKLIST.md
+          $packageFiles = Get-ChildItem build\\package -File | Sort-Object Name
+          $packageHashes = foreach ($file in $packageFiles) {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            "{0}  {1}" -f $hash, $file.Name
+          }
+          $packageHashes | Set-Content build\\package\\SHA256SUMS.txt -Encoding ascii
           Compress-Archive -Path build\\package\\* -DestinationPath build\\FocusGuard-Windows-x64.zip -Force
+          $releaseFiles = @(
+            '.\\build\\Release\\FocusGuard.exe',
+            '.\\build\\FocusGuard-Windows-x64.zip',
+            '.\\scripts\\FocusGuard-AppControl.ps1'
+          )
+          $releaseHashes = foreach ($path in $releaseFiles) {
+            $file = Get-Item -LiteralPath $path
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            "{0}  {1}" -f $hash, $file.Name
+          }
+          $releaseHashes | Set-Content build\\SHA256SUMS.txt -Encoding ascii
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -78,6 +135,7 @@ jobs:
           path: |
             build/Release/FocusGuard.exe
             build/FocusGuard-Windows-x64.zip
+            build/SHA256SUMS.txt
             scripts/FocusGuard-AppControl.ps1
           if-no-files-found: error
           retention-days: 14
@@ -88,9 +146,21 @@ jobs:
         run: |
           $tag = 'focusguard-mvp-preview'
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
-          $assets = @('.\\build\\Release\\FocusGuard.exe', '.\\build\\FocusGuard-Windows-x64.zip', '.\\scripts\\FocusGuard-AppControl.ps1')
+          $assets = @('.\\build\\Release\\FocusGuard.exe', '.\\build\\FocusGuard-Windows-x64.zip', '.\\scripts\\FocusGuard-AppControl.ps1', '.\\build\\SHA256SUMS.txt')
+          $notes = @'
+          Unsigned Windows x64 development preview. This is a portable command-line utility, not a finished GUI or tamper-proof parental-control product.
+
+          Includes managed hosts-file domain blocking, an opt-in manually updated adult-domain feed, a separate optional AppLocker PowerShell helper, operating/recovery documentation, and SHA-256 checksums.
+
+          Start with GETTING-STARTED.md. Run read-only self-tests and adult validate before making changes. Hosts-file updates require Administrator rights and create a local backup. AppLocker requires a pre-existing enabled local EXE policy and must be tested in a recoverable VM first.
+
+          Adult-domain coverage is curated, not exhaustive. Hosts-file filtering can be bypassed by direct IP, DoH, VPN, proxy, tunnels and app-specific resolvers. A local Administrator can remove the controls.
+
+          The binary is unsigned. Physical Windows validation, real AppLocker enforcement testing, DNS Client performance testing, and independent security review remain required. SHA-256 checksums help detect transfer corruption but are not a substitute for a trusted code signature.
+          '@
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'FocusGuard Windows MVP preview' --notes 'Unsigned development preview. Hosts-file website rules plus an opt-in AppLocker helper. AppLocker changes require a pre-existing enabled local EXE policy; read the included documentation before use.'
+            gh release create $tag $assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'FocusGuard Windows MVP preview' --notes $notes
           } else {
             gh release upload $tag $assets --repo $env:GITHUB_REPOSITORY --clobber
+            gh release edit $tag --repo $env:GITHUB_REPOSITORY --title 'FocusGuard Windows MVP preview' --notes $notes --prerelease
           }

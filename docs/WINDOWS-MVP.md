@@ -1,67 +1,70 @@
 # Windows native MVP: FocusGuard
 
-**Status:** early prototype; builds are not yet verified until the Windows Actions runner completes.
+**Status:** unsigned x64 command-line development preview. The latest branch-head CI run passed its build, parser/self-tests, live-feed validation, AppLocker helper checks, memory probes, and packaging. This remains a prototype, not a production security product.
 
-## What the executable does
+## What is implemented
 
-`FocusGuard.exe` is a native x64 C++ console program. It manages a dedicated, clearly marked block in the Windows hosts file:
+`FocusGuard.exe` is a native x64 C++ console program. It manages a dedicated section of the Windows hosts file and provides a curated adult-domain updater.
 
-- `add hostname [hostname ...]` adds IPv4 `0.0.0.0` and IPv6 `::` entries.
-- `list` / `status` displays entries managed by FocusGuard.
+Manual domain commands:
+
+- `add hostname [hostname ...]` adds IPv4 `0.0.0.0` and IPv6 `::` mappings.
+- `list` / `status` displays entries managed by the manual FocusGuard section.
 - `remove hostname [hostname ...]` removes selected managed hostnames.
-- `clear` removes only the FocusGuard-managed block.
+- `clear` removes only the manual FocusGuard section.
 - `self-test` runs non-privileged validation tests.
 
-Example from an elevated PowerShell or Windows Terminal:
+Adult-domain commands:
 
-```powershell
-.\FocusGuard.exe add example.com www.example.com
-.\FocusGuard.exe list
-.\FocusGuard.exe remove example.com
-.\FocusGuard.exe clear
-```
+- `adult validate` downloads and validates the configured feed without changing hosts.
+- `adult update` installs or refreshes the separate adult-domain section (Administrator required).
+- `adult status` reports the installed adult section.
+- `adult remove` removes only the adult section (Administrator required).
+- `adult self-test` validates parser and temporary section-rewrite fixtures.
 
-Changes require Administrator rights. Read-only listing does not. Domain input accepts ASCII hostnames and punycode, not Unicode labels, wildcard patterns, URLs, or paths. Hosts files do not support wildcard subdomain matching, so each hostname must be added explicitly.
+Run `FocusGuard.exe help` for the command summary. Read [Getting started](GETTING-STARTED.md) before making system changes.
 
 ## Write-safety behavior
 
-- Reads the Windows hosts file from the system Windows directory.
-- Refuses to proceed if FocusGuard markers are malformed or duplicated.
-- Rewrites only its managed section; other hosts-file content is preserved.
-- Writes a temporary file, flushes it, and uses `ReplaceFileW` for replacement.
+- Uses the Windows system directory to locate the hosts file.
+- Requires an Administrator token before managed hosts writes.
+- Refuses malformed or duplicated managed markers rather than guessing.
+- Rewrites only the relevant FocusGuard-managed section; unrelated content is preserved.
+- Writes a temporary sibling file, flushes it, and uses `ReplaceFileW` with write-through semantics.
+- Creates a protected backup before every managed hosts-file edit. Backup failure aborts the edit.
+- The backup directory DACL grants full control only to SYSTEM and local Administrators.
 - Flushes the Windows DNS resolver cache when the resolver API is available.
-- Does not create hidden services, scheduled tasks, drivers, startup entries, or network connections.
+- Does not create hidden services, scheduled tasks, drivers, startup entries, or background network activity.
 
 ## Known bypasses and limitations
 
-This is hosts-file domain blocking, not comprehensive traffic filtering. It can be bypassed by:
+This is hosts-file hostname blocking, not comprehensive traffic filtering. It can be bypassed by:
 - DNS-over-HTTPS or other application-controlled resolvers;
 - VPNs, proxies, tunnels, direct IP connections, or cached resolver state;
 - applications that ignore the system hosts resolution path;
-- existing browser connections that were established before a rule was added.
+- existing browser connections established before a rule was added.
 
-A hosts file maps hostnames; it does not enforce URL paths, page content, or per-browser policy. It does not block app execution. No application-blocking code is included in this build. A dependable launch-denial feature should use a carefully managed Windows application-control policy such as WDAC or AppLocker, subject to the Windows edition, policy deployment, signing, and administrator constraints. A process-killing loop is deliberately not presented as equivalent to launch prevention.
+The hosts file does not enforce URL paths, page content, media content, or per-browser policy. Adult coverage is a maintained curated feed, not a promise that every adult site is covered. Shared hosting domains can create false positives.
+
+## Application blocking companion
+
+An opt-in AppLocker helper is supplied separately as `scripts/FocusGuard-AppControl.ps1`. It can preview, add, list and remove one hash-based deny rule for an EXE file. It is not integrated into the C++ command menu. It refuses domain-joined machines and will not enable AppLocker, change service startup, or build a broad allow-list. The local EXE collection must already be enabled and AppIDSvc must already be Running with Automatic startup. Read [the AppLocker guide](APP-CONTROL-APPLOCKER.md) and test the full baseline in a VM before using it.
 
 ## Build and memory validation
 
-The GitHub Actions workflow uses a Windows x64 runner and CMake/MSVC, runs `self-test`, and uploads an artifact. File size is not RAM usage. The under-15-MB resident-memory target is **not yet measured or guaranteed**. Measure private bytes, working set, and peak memory on Windows with a declared Windows build, policy size, and idle/active workload before making a performance claim.
+The Windows Actions workflow builds an x64 Release executable with CMake/MSVC; runs native and adult parser/hosts-section tests; validates the live feed; parses and self-tests the AppLocker helper; measures the executable's idle and feed-validation process memory; creates the portable ZIP and publishes SHA-256 checksums.
 
-## Safety
+Latest branch-head CI run: [52349803751](https://github.com/thinker047/research-regain/actions/runs/52349803751).
 
-This is unsigned development software, not a production security product. Test in a disposable Windows VM first. Keep an administrator recovery route. The user remains responsible for Windows firewall, DNS, network, and hosts-file configuration. Do not use strict enforcement that prevents emergency access or system recovery.
+| Command | Peak working set | Peak private bytes |
+|---|---:|---:|
+| Idle 15-second process probe | 4.43 MiB | 0.87 MiB |
+| `adult validate` | 10.87 MiB | 2.13 MiB |
 
-## First Windows CI measurement (2026-12-28)
+Executable size: **366,592 bytes**. These are single-run measurements from a GitHub-hosted Windows runner. They measure the FocusGuard process only, not total product memory, PowerShell, Windows DNS Client cache memory, or the effect of loading the full hosts file into the OS resolver. Do not treat them as a laptop performance guarantee or a total-system 15 MiB ceiling.
 
-The x64 Release build compiled and its self-test passed on a GitHub-hosted Windows runner. The 15-second idle probe recorded:
+## Safety and release posture
 
-| Metric | Observed value |
-|---|---:|
-| Peak process working set | 3.88 MiB |
-| Peak private bytes | 0.75 MiB |
-| Executable file size | 306,688 bytes |
+The binary is unsigned. CI does not execute the final system hosts-file replacement against a real user's Windows installation. Actual backup/restore, power-loss recovery, concurrent file writers, DNS latency/cache impact and AppLocker enforcement require controlled Windows VM and physical-device validation. A local Administrator can remove or alter these controls. Do not deploy strict AppLocker policy on a daily-use machine until a complete allow baseline and emergency recovery route have been tested.
 
-This is a single CI observation of the idle probe process, not a representative stress test or a guarantee for all PCs. The next validation must measure repeated runs, actual hosts-file operations, larger domain sets, and long-duration operation on supported Windows laptop builds. The executable has no always-on service in this MVP, so these figures must not be generalized to a future full product.
-
-## Application-blocking companion
-
-Application launch blocking is now prototyped separately in [the AppLocker helper](APP-CONTROL-APPLOCKER.md), source at `scripts/FocusGuard-AppControl.ps1`. It is not called by the C++ executable yet and is available only when the local EXE AppLocker collection is already enforced with the Application Identity service running. Read its prerequisites and safety limits before use.
+See [Security posture](SECURITY-POSTURE.md), [Adult-domain blocking](ADULT-BLOCKLIST.md), [Getting started](GETTING-STARTED.md), and [Release checklist](RELEASE-CHECKLIST.md).

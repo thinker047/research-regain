@@ -1,37 +1,73 @@
-# Regain-inspired Windows Focus Guard — Research
+# FocusGuard for Windows
 
-This repository is an independent, evidence-led research and engineering plan for a free Windows application providing strict website blocking, application blocking, and focus enforcement.
+A small, local-first Windows focus and blocking prototype inspired by the public behavior of Regain. This is an independent project; it does not contain Regain's proprietary code.
 
-**Status:** research and design only. No Windows enforcement engine is implemented or security-validated yet.
+**Unsigned development preview — not production-approved.**
 
-Start with [the research index](docs/README.md). The documentation explicitly separates verified public facts, inferences, unknowns, and proposed designs. It does not claim access to Regain's private source code or internal telemetry.
+## What is implemented
 
-## Goals
+- Native x64 C++ command-line utility for managed Windows hosts-file domain rules.
+- Optional curated adult-domain feed updater using the HaGeZi NSFW list.
+- Separate PowerShell 5.1 AppLocker helper for narrowly scoped EXE hash deny rules, subject to strict prerequisites.
+- Managed hosts sections, atomic replacement, pre-change backups, restricted backup-directory permissions and manual recovery commands.
+- Windows CI for compilation, parser/self-tests, live feed validation, memory probes and package creation.
 
-- Free-to-use Windows implementation with auditable architecture.
-- Strict, fail-safe website and application blocking.
-- Privacy by default: local policy, no telemetry by default, minimal network traffic.
-- A measured low-memory core; the aspirational 15 MB target is not a promise for the complete Windows service, driver, UI, and runtime.
-- Safe recovery, transparent administration, and clear limits against determined local administrators.
+## What is not implemented
 
-## Research sequence
+- No graphical user interface.
+- No resident service, scheduled task, browser extension, WFP driver, or automatic enforcement against a determined local administrator.
+- No URL/path/content inspection or guaranteed block of all adult websites.
+- No automatic feed scheduler, allowlist UI, or signed updater.
+- AppLocker is not integrated into the C++ menu and does not build or enable a machine-wide allow policy.
 
-Five reviewable pull requests are planned:
+## Get started
 
-1. Evidence baseline, scope, and research index.
-2. Windows enforcement architecture and data-flow design.
-3. Threat model, security controls, and recovery safety.
-4. Performance, memory budget, validation, and test strategy.
-5. Implementation roadmap, ADRs, operations, and final traceability.
+1. Download the Windows x64 ZIP from the project's [GitHub releases](https://github.com/thinker047/research-regain/releases) or the latest successful Actions artifact.
+2. Extract it to a folder you control.
+3. Read [Getting started](docs/GETTING-STARTED.md) before changing Windows policy.
+4. Run the read-only checks first:
 
-No PR should be merged without review and validation.
+```powershell
+.\\FocusGuard.exe help
+.\\FocusGuard.exe self-test
+.\\FocusGuard.exe adult self-test
+.\\FocusGuard.exe adult validate
+```
 
-## Native Windows MVP
+Use an elevated Windows Terminal for hosts-file changes:
 
-The first native Windows prototype and build instructions are in [docs/WINDOWS-MVP.md](docs/WINDOWS-MVP.md). Source: `src/focusguard.cpp`. The executable is built by `.github/workflows/build-windows.yml`. The C++ executable implements hosts-file domain rules only. Application blocking is supplied separately by the opt-in AppLocker helper below and is not yet integrated into the executable's command menu. The latest single Windows CI idle probe measured 3.86 MiB working set / 0.75 MiB private bytes; representative workload and laptop measurements remain open.
+```powershell
+.\\FocusGuard.exe add example.com
+.\\FocusGuard.exe status
+.\\FocusGuard.exe remove example.com
+```
 
-## Application blocking stage
+Adult-domain blocking is separate and opt-in:
 
-An opt-in AppLocker companion helper is included in `scripts/FocusGuard-AppControl.ps1`. Read [the AppLocker integration guide](docs/APP-CONTROL-APPLOCKER.md) before using it. It can preview, add, list, and remove per-user hash-based EXE deny rules, but only when a local EXE AppLocker collection is already enforced and the Application Identity service is already running with automatic startup. It refuses domain-joined devices and does not enable AppLocker, change service startup, or construct a broad allow-list.
+```powershell
+.\\FocusGuard.exe adult update
+.\\FocusGuard.exe adult status
+.\\FocusGuard.exe adult remove
+```
 
-The helper is a one-shot Windows PowerShell 5.1 tool, not a resident process. It does not yet provide a graphical application-blocking UI or cover packaged apps, scripts, installers, DLLs, or already-running processes.
+The AppLocker helper is a separate, optional Windows PowerShell 5.1 script. Do not use it without first reading [the AppLocker guide](docs/APP-CONTROL-APPLOCKER.md) and testing an existing complete AppLocker baseline in a VM or spare computer.
+
+## Security, performance and limits
+
+The updater downloads a curated list from a fixed HTTPS endpoint, validates the feed and accepts only hostname rules. It backs up the original hosts file before replacing a managed section. GitHub can see normal HTTP request metadata for a feed download; FocusGuard does not upload browsing history.
+
+Hosts-file blocking can be bypassed by direct IP, browser/app-specific DNS, DNS-over-HTTPS, VPNs, proxies and tunnels. Shared hosting domains can cause false positives. A local Administrator can remove the restrictions.
+
+The recorded CI process measurements are 4.42 MiB idle working set / 0.86 MiB private bytes and 10.92 MiB working set / 2.14 MiB private bytes during adult-feed validation on one GitHub-hosted Windows runner. These do not measure Windows DNS Client cache memory or the total product on a laptop.
+
+The package is unsigned. Physical Windows validation, DNS performance testing, real AppLocker enforcement testing and independent security review remain release gates. See [security posture](docs/SECURITY-POSTURE.md) and [release checklist](docs/RELEASE-CHECKLIST.md).
+
+## Project documentation
+
+- [Getting started and recovery](docs/GETTING-STARTED.md)
+- [Native Windows MVP](docs/WINDOWS-MVP.md)
+- [AppLocker application control](docs/APP-CONTROL-APPLOCKER.md)
+- [Adult-domain blocking](docs/ADULT-BLOCKLIST.md)
+- [Security posture](docs/SECURITY-POSTURE.md)
+- [Release readiness checklist](docs/RELEASE-CHECKLIST.md)
+- [Research documentation index](docs/README.md)
